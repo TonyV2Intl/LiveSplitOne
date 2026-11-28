@@ -135,6 +135,7 @@ export function exportFile(filename: string, data: BlobPart) {
             }
         })
         .catch((e: unknown) => {
-            alert(`Couldn't save the file.\n\n${e}`);
+            const detail = e instanceof Error ? e.message : String(e);
+            alert(`Couldn't save the file.\n\n${detail}`);
         });
 }

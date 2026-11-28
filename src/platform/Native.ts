@@ -51,7 +51,7 @@ function plugin(name: string): CapacitorPlugin | undefined {
 async function toBase64(data: BlobPart): Promise<string> {
     let buffer: ArrayBuffer;
     if (typeof data === "string") {
-        buffer = new TextEncoder().encode(data).buffer as ArrayBuffer;
+        buffer = new TextEncoder().encode(data).buffer;
     } else if (data instanceof Blob) {
         buffer = await data.arrayBuffer();
     } else if (data instanceof ArrayBuffer) {
