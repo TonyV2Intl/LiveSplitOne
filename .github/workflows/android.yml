@@ -1,0 +1,135 @@
+name: Android APK
+
+on:
+    push:
+        branches:
+            - master
+            - main
+        paths-ignore:
+            - "**.md"
+    workflow_dispatch:
+
+permissions:
+    contents: write
+
+concurrency:
+    group: android-apk-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+              with:
+                  submodules: recursive
+
+            - name: Setup Node
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "22"
+                  cache: npm
+
+            - name: Setup JDK
+              uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: "21"
+
+            - name: Setup Android SDK
+              uses: android-actions/setup-android@v3
+
+            - name: Accept Android licenses
+              run: yes | sdkmanager --licenses > /dev/null || true
+
+            - name: Install Android SDK packages
+              run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+            - name: Setup Rust
+              run: |
+                  rustup set profile minimal
+                  rustup toolchain install nightly --component rust-src --target wasm32-unknown-unknown
+                  rustup default nightly
+
+            # livesplit-core 是一个图书馆级别的 crate，没有提交 Cargo.lock。
+            # wasm-bindgen-cli 的版本必须和编译时用到的 wasm-bindgen 精确一致，
+            # 否则产物加载时会直接报 "it looks like the Rust project used to create
+            # this wasm file was linked against a different version of wasm-bindgen"。
+            - name: Resolve wasm-bindgen version
+              id: bindgen
+              run: |
+                  version=$(cd livesplit-core && cargo tree -i wasm-bindgen --features wasm-web --target wasm32-unknown-unknown --depth 0 | sed 's/.* v//g')
+                  echo "resolved wasm-bindgen $version"
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
+
+            - name: Install wasm-bindgen-cli
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  gh release download "${{ steps.bindgen.outputs.version }}" \
+                    --repo rustwasm/wasm-bindgen \
+                    --pattern "wasm-bindgen-${{ steps.bindgen.outputs.version }}-x86_64-unknown-linux-musl.tar.gz" \
+                    --dir /tmp/bindgen
+                  tar -xzf /tmp/bindgen/wasm-bindgen-*.tar.gz -C /tmp/bindgen
+                  cp /tmp/bindgen/wasm-bindgen-*/wasm-bindgen "$HOME/.cargo/bin/wasm-bindgen"
+                  chmod +x "$HOME/.cargo/bin/wasm-bindgen"
+                  wasm-bindgen --version
+
+            - name: Cache Rust build
+              uses: swatinem/rust-cache@v2
+              with:
+                  workspaces: livesplit-core -> target
+                  key: android-wasm32
+
+            - name: Install npm dependencies
+              run: npm ci
+
+            - name: Build WebAssembly core
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: npm run build:core:release
+
+            - name: Build web assets
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: npm run build:android
+
+            - name: Sync Capacitor
+              run: npx cap sync android
+
+            - name: Build APK
+              working-directory: android
+              run: |
+                  # 每次构建递增 versionCode，保证新包总能覆盖安装。
+                  sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" app/build.gradle
+                  chmod +x gradlew
+                  ./gradlew assembleRelease --no-daemon --stacktrace
+
+            - name: Collect APK
+              run: |
+                  cp android/app/build/outputs/apk/release/app-release.apk \
+                     LiveSplitOne-Android.apk
+                  ls -lh LiveSplitOne-Android.apk
+
+            - name: Upload artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: LiveSplitOne-Android-${{ github.sha }}
+                  path: LiveSplitOne-Android.apk
+                  retention-days: 30
+
+            # 小规模分发用：把最新一次成功构建挂到一个固定的 Release 上，
+            # 固定文件名便于覆盖旧版本，下载地址始终不变。
+            - name: Publish to Release
+              if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+              uses: softprops/action-gh-release@v2
+              with:
+                  tag_name: android-latest
+                  name: Android APK (latest)
+                  body: |
+                      下载 `LiveSplitOne-Android.apk` 直接安装即可。
+
+                      - 提交：`${{ github.sha }}`
+                      - 签名：仓库内自带的自签名证书，后续版本可直接覆盖升级
+                  files: LiveSplitOne-Android.apk

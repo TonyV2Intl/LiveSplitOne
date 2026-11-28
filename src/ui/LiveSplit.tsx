@@ -43,6 +43,7 @@ import { TimerView } from "./views/TimerView";
 import { About } from "./views/About";
 import { SplitsSelection, type EditingInfo } from "./views/SplitsSelection";
 import { LayoutView } from "./views/LayoutView";
+import { installBackButtonHandler } from "../platform/Native";
 import { ToastContainer, toast } from "react-toastify";
 import * as Storage from "../storage";
 import { UrlCache } from "../util/UrlCache";
@@ -208,6 +209,7 @@ export class LiveSplit extends React.Component<Props, State> {
     private scrollEvent: Option<EventListenerObject>;
     private rightClickEvent: Option<EventListenerObject>;
     private resizeEvent: Option<EventListenerObject>;
+    private removeBackButtonHandler?: (() => void) | undefined;
 
     constructor(props: Props) {
         super(props);
@@ -328,6 +330,27 @@ export class LiveSplit extends React.Component<Props, State> {
     }
 
     public override componentDidMount() {
+        // Android 返回键：能退一级就退一级，退无可退时交给原生退到后台，
+        // 而不是让 WebView 直接结束进程（计时中误触会丢成绩）。
+        this.removeBackButtonHandler = installBackButtonHandler(() => {
+            if (this.state.sidebarOpen) {
+                this.onSetSidebarOpen(false);
+                return true;
+            }
+
+            switch (this.state.menu.kind) {
+                case MenuKind.Splits:
+                case MenuKind.Layout:
+                case MenuKind.MainSettings:
+                case MenuKind.About:
+                    this.openTimerView();
+                    return true;
+                default:
+                    // 计时页、以及带未提交克隆对象的两个编辑器：不在这里丢弃状态。
+                    return false;
+            }
+        });
+
         this.scrollEvent = { handleEvent: (e: WheelEvent) => this.onScroll(e) };
         window.addEventListener("wheel", this.scrollEvent);
         this.rightClickEvent = {
@@ -372,6 +395,7 @@ export class LiveSplit extends React.Component<Props, State> {
     }
 
     public override componentWillUnmount() {
+        this.removeBackButtonHandler?.();
         window.removeEventListener(
             "wheel",
             expect(

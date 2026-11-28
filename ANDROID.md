@@ -1,0 +1,130 @@
+# Android 套壳版构建说明
+
+目标：在 **GitHub 上做小规模侧载分发**，不上架任何应用商店。方案是 Capacitor 套壳，业务逻辑（`livesplit-core` 编译出的 WebAssembly）100% 复用，只补了分发场景下真正必要的移动端行为。
+
+---
+
+## 一、最快路径：推上去，等 CI 出 APK
+
+整个构建链（Rust → WASM → vite → Gradle）已经写进 `.github/workflows/android.yml`，本地不需要装 Android SDK、Rust 或 JDK。
+
+```bash
+# 1. 在 GitHub 建一个空仓库，然后
+cd LiveSplitOne
+git remote add origin git@github.com:<你的用户名>/<仓库名>.git
+git push -u origin master
+
+# 2. 打开仓库 Settings → Actions → General → Workflow permissions
+#    选 "Read and write permissions"，保存
+#    （不勾这一步，最后一步无法把 APK 挂到 Release 上）
+```
+
+之后每次 push 到 `master` / `main` 都会自动构建，也可以在 Actions 页面手动触发。构建约 10–15 分钟（首次），成功后：
+
+- **Releases 页**：`Android APK (latest)` → 下载 `LiveSplitOne-Android.apk`
+- **Actions 页**：该次运行的 Artifacts 里也有同一个包（保留 30 天）
+
+手机上下载安装即可。因为用的是仓库内自带的固定签名证书，**后续版本可以直接覆盖升级**，不会出现"签名不一致"。
+
+> 关于签名：`android/app/livesplitone.keystore` 是自签名证书，密码就写在 `android/app/build.gradle` 里。这对"自己用 + 小圈子分发"完全够用，但密钥是公开的，任何人都能签出可覆盖安装的包。如果以后要做大范围分发，把密钥挪到 GitHub Secrets 再改 gradle 配置。
+
+---
+
+## 二、本地构建（可选）
+
+需要：Node 22+、JDK 21、Android SDK（platform 36 / build-tools 36）、Rust nightly + `wasm32-unknown-unknown`、`wasm-bindgen-cli`。
+
+```bash
+npm ci
+
+# 1. 编译 livesplit-core 到 WebAssembly（首次 10 分钟左右，产物在 src/livesplit-core）
+npm run build:core:release
+
+# 2. 构建前端产物（--mode capacitor 会关掉 Service Worker）
+npm run build:android
+
+# 3. 同步到 Android 工程
+npx cap sync android
+
+# 4. 出包
+cd android && ./gradlew assembleRelease
+# 产物：android/app/build/outputs/apk/release/app-release.apk
+```
+
+`wasm-bindgen-cli` 的版本必须和 `livesplit-core` 依赖里的 `wasm-bindgen` **完全一致**，否则加载 wasm 时会直接报版本不匹配。CI 里是用 `cargo tree -i wasm-bindgen` 自动取版本再下载预编译二进制的，本地照做即可：
+
+```bash
+cd livesplit-core
+cargo tree -i wasm-bindgen --features wasm-web --target wasm32-unknown-unknown --depth 0
+```
+
+---
+
+## 三、改了哪些地方
+
+改动很小：8 个前端文件，加上一个新增的 Android 工程和一条 CI 流水线。
+
+| 文件 | 改动 | 为什么 |
+| --- | --- | --- |
+| `capacitor.config.ts` | 新增 | `webDir: dist`；`androidScheme: https` 是关键——`file://` 下 wasm 的 `fetch` 和 Wake Lock 都不可用，会直接白屏 |
+| `src/platform/Native.ts` | 新增 | 通过 `window.Capacitor` 全局对象调用原生能力，不 import 任何 Capacitor 包，纯 Web / Tauri 构建零影响 |
+| `src/util/FileUtil.ts` | 导出改走 Filesystem + Share | Android WebView 对 `<a download>` 完全无反应，也不会报错 |
+| `src/ui/LiveSplit.tsx` | 补 Android 返回键 | 优先关侧边栏 → 退回计时页 → 都没有就 `minimizeApp()`，而不是直接杀进程丢掉进行中的计时 |
+| `src/ui/views/MainSettings.tsx` | 移动端不渲染热键设置 | 没有物理键盘，留着只会让人困惑 |
+| `index.html` | `viewport-fit=cover` | 刘海屏兜底 |
+| `src/css/LiveSplit.module.css` | 安全区 padding + 浮动按钮 inset | 兜底，常规窗口下 `env()` 为 0 |
+| `package.json` | 加 `build:android` / `android:sync` / `android:open` | — |
+| `android/` | 新增 Capacitor 工程 | `targetSdk = 34`、自签名、全套图标 |
+| `.github/workflows/android.yml` | 新增 | 一条龙构建 + 发布到 Release |
+
+### 关于热键：其实一行都不用删
+
+Capacitor 环境里没有 `window.__TAURI__`，`createHotkeys()` 里那条全局热键分支根本不会进；WASM 侧的键盘热键在没有键盘的设备上也不会触发。所以**代码层面保留热键是零成本的**，只是把设置页那一段 UI 藏掉了。真要物理删除反而会牵连 `HotkeyConfig` 的状态流，不划算。
+
+### 为什么 `targetSdk` 是 34 而不是模板默认的 36
+
+`targetSdk ≥ 35` 会在 Android 15+ 上强制 edge-to-edge，WebView 直接铺到状态栏和手势条底下，需要给每个视图单独做 inset 适配。侧载分发没有 Play 的 API 等级要求，锁在 34 可以用系统默认的窗口装饰，省掉整套适配。`compileSdk` 仍然是 36，不影响用新工具链编译。
+
+如果以后要上架，把 `android/variables.gradle` 里的 `targetSdkVersion` 改回 35+，再补一遍边缘适配即可。
+
+---
+
+## 四、当前状态与已知限制
+
+**已验证：**
+
+- 改动的源码通过 `tsc -p tsconfig.json --noEmit`，除 `Cannot find module '../livesplit-core'`（`build:core` 的产物）外没有任何报错
+- `vite build --mode capacitor` 能正常转换 20 个模块，直到解析 `../livesplit-core` 才中断——说明 Capacitor 模式的构建配置和新增的门面代码都没问题
+- `npx cap sync android` 跑通，3 个原生插件（App / Filesystem / Share）正确注册
+- `capacitor.config.json` 生成内容正确（`androidScheme: https`、`allowMixedContent: true`）
+
+**未验证（这个环境没有 Android SDK，也没有网络条件编译 Rust）：**
+
+- WASM 编译与 Gradle 出包，都在 CI 里首次执行
+- 真机运行
+
+所以第一次 CI 运行有失败的可能，常见两类：
+
+1. `wasm-bindgen` 版本取不到 → 检查 `cargo tree` 那步的日志；workflow 里 target 用的是 `x86_64-unknown-linux-musl`，如果上游改了 release 命名规则需要同步调整
+2. Gradle 报 SDK 36 缺失 → `sdkmanager --install` 那步加 `--channel=0`，或把 `compileSdkVersion` 降到 35
+
+**功能上的明确缺口：**
+
+- 局域网遥控（`ws://`）需要在设置里手填 PC 的局域网 IP + 端口，默认的 `localhost:16834` 在手机上没意义
+- 没有后台保活，切后台久了系统可能回收 WebView，进行中的 run 会丢（只在保存时落盘）
+- 没有 edge-to-edge，Android 15+ 上状态栏会有一条底色
+
+---
+
+## 五、装到手机上之后先试这几件事
+
+| 操作 | 预期 |
+| --- | --- |
+| 冷启动 | 1–2 秒内出计时器（wasm 约 2–4 MB） |
+| 点开始 / 分段 | 计时正常滚动，帧率稳定 |
+| 设置里改主题 | 立即生效 |
+| 计时页 → 导出 | 弹出系统分享面板，能存到"下载" |
+| 从文件导入 `.lss` | 弹出系统文件选择器，能读到 splits |
+| 计时中按返回键 | 退到后台，计时继续；再回来界面还在 |
+| 在子页面按返回键 | 回到计时页，而不是退出 App |
+| 息屏 1 分钟再点亮 | 计时连续（core 用单调时钟 + `Date.now` 做了休眠补偿） |

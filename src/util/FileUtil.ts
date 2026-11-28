@@ -1,3 +1,4 @@
+import { saveFileNative } from "../platform/Native";
 import { type Option } from "./OptionUtil";
 
 // Workaround for Chrome sometimes garbage collecting the input element while it
@@ -103,7 +104,7 @@ export async function openFileAsString(
     return convertFileToString(file);
 }
 
-export function exportFile(filename: string, data: BlobPart) {
+function downloadFile(filename: string, data: BlobPart) {
     const url = URL.createObjectURL(
         new Blob([data], { type: "application/octet-stream" }),
     );
@@ -122,4 +123,18 @@ export function exportFile(filename: string, data: BlobPart) {
     } finally {
         URL.revokeObjectURL(url);
     }
+}
+
+export function exportFile(filename: string, data: BlobPart) {
+    // Android WebView 既不实现 DownloadListener，也不会对 <a download> 做任何事，
+    // 点击后毫无反应。原生壳里改成「写入缓存目录 + 拉起系统分享面板」。
+    void saveFileNative(filename, data)
+        .then((handled) => {
+            if (!handled) {
+                downloadFile(filename, data);
+            }
+        })
+        .catch((e: unknown) => {
+            alert(`Couldn't save the file.\n\n${e}`);
+        });
 }

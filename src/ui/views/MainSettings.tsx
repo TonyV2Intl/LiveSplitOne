@@ -25,6 +25,7 @@ import { Check, ExternalLink, FlaskConical, X } from "lucide-react";
 
 import buttonGroupClasses from "../../css/ButtonGroup.module.css";
 import { Label, orAutoLang, resolve, setHtmlLang } from "../../localization";
+import { isNativeApp } from "../../platform/Native";
 
 export interface GeneralSettings {
     themeMode: ThemeMode;
@@ -327,23 +328,30 @@ export function View({
 
     return (
         <div>
-            <h2>{resolve(Label.HotkeysHeading, lang)}</h2>
-            <SettingsComponent
-                context="settings-editor-hotkeys"
-                factory={SettingValue}
-                state={settings}
-                editorUrlCache={urlCache}
-                allComparisons={allComparisons}
-                allVariables={allVariables}
-                lang={lang}
-                setValue={(index, value) => {
-                    if (!hotkeyConfig.setValue(index, value)) {
-                        toast.error(resolve(Label.HotkeyAlreadyInUse, lang));
-                        return;
-                    }
-                    update();
-                }}
-            />
+            {/* 移动端没有物理键盘，热键设置只会让人困惑，整段不渲染。 */}
+            {!isNativeApp() && (
+                <>
+                    <h2>{resolve(Label.HotkeysHeading, lang)}</h2>
+                    <SettingsComponent
+                        context="settings-editor-hotkeys"
+                        factory={SettingValue}
+                        state={settings}
+                        editorUrlCache={urlCache}
+                        allComparisons={allComparisons}
+                        allVariables={allVariables}
+                        lang={lang}
+                        setValue={(index, value) => {
+                            if (!hotkeyConfig.setValue(index, value)) {
+                                toast.error(
+                                    resolve(Label.HotkeyAlreadyInUse, lang),
+                                );
+                                return;
+                            }
+                            update();
+                        }}
+                    />
+                </>
+            )}
             <h2>{resolve(Label.GeneralHeading, lang)}</h2>
             <SettingsComponent
                 context="settings-editor-general"
