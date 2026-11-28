@@ -91,22 +91,28 @@ Capacitor 环境里没有 `window.__TAURI__`，`createHotkeys()` 里那条全局
 
 ## 四、当前状态与已知限制
 
-**已验证：**
+**构建已实际跑通（2026-11-28）：**
 
-- 改动的源码通过 `tsc -p tsconfig.json --noEmit`，除 `Cannot find module '../livesplit-core'`（`build:core` 的产物）外没有任何报错
-- `vite build --mode capacitor` 能正常转换 20 个模块，直到解析 `../livesplit-core` 才中断——说明 Capacitor 模式的构建配置和新增的门面代码都没问题
-- `npx cap sync android` 跑通，3 个原生插件（App / Filesystem / Share）正确注册
-- `capacitor.config.json` 生成内容正确（`androidScheme: https`、`allowMixedContent: true`）
+- Actions 全流程绿灯：Rust → WASM → vite → `cap sync` → Gradle → Release，耗时 3 分 48 秒
+- `wasm-bindgen` 版本自动解析成功（0.2.130），无需手工对齐
+- WASM 产物 4.18 MB（gzip 1.28 MB），已打进 APK
+- APK 9.24 MB，下载后逐项校验：
+    - `AndroidManifest.xml` / `classes.dex` / `resources.arsc` 齐全
+    - `assets/public/assets/livesplit_core_bg-*.wasm` 3.99 MB 在位
+    - `assets/capacitor.config.json` 内容正确（`androidScheme: https`）
+    - APK Signing Block 存在。没有 `META-INF/*.RSA` 属正常：只签 v2/v3 时不会生成 v1 签名的清单文件
+    - 启动图标尺寸 192 / 324 / 432 px，与生成的密度规格一致
 
-**未验证（这个环境没有 Android SDK，也没有网络条件编译 Rust）：**
+**首次构建实际踩到的坑（均已修复）：**
 
-- WASM 编译与 Gradle 出包，都在 CI 里首次执行
-- 真机运行
+1. `android-actions/setup-android@v3` 默认装 `tools platform-tools`，但 `tools` 包已从 SDK 仓库移除，直接报 `Failed to find package 'tools'` 并退出。已显式指定 `packages: "platform-tools"`。
+2. 封装层两处 eslint 报错：`TextEncoder` 结果上多余的 `ArrayBuffer` 断言、`catch` 里把 `unknown` 直接插值进模板字符串。
 
-所以第一次 CI 运行有失败的可能，常见两类：
+**仍未验证：**
 
-1. `wasm-bindgen` 版本取不到 → 检查 `cargo tree` 那步的日志；workflow 里 target 用的是 `x86_64-unknown-linux-musl`，如果上游改了 release 命名规则需要同步调整
-2. Gradle 报 SDK 36 缺失 → `sdkmanager --install` 那步加 `--channel=0`，或把 `compileSdkVersion` 降到 35
+- 真机运行（本环境没有 Android 设备）
+- 息屏 / 后台被回收时的计时连续性
+- 文件读写在各厂商 ROM 上的实际路径与权限
 
 **功能上的明确缺口：**
 
