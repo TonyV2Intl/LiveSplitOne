@@ -339,6 +339,13 @@ export class LiveSplit extends React.Component<Props, State> {
             }
 
             switch (this.state.menu.kind) {
+                case MenuKind.RunEditor:
+                    // 与编辑器里的“取消”一致：丢弃克隆对象并退回上一层。
+                    this.closeRunEditor(false);
+                    return true;
+                case MenuKind.LayoutEditor:
+                    this.closeLayoutEditor(false);
+                    return true;
                 case MenuKind.Splits:
                 case MenuKind.Layout:
                 case MenuKind.MainSettings:
@@ -346,7 +353,7 @@ export class LiveSplit extends React.Component<Props, State> {
                     this.openTimerView();
                     return true;
                 default:
-                    // 计时页、以及带未提交克隆对象的两个编辑器：不在这里丢弃状态。
+                    // 计时页：退无可退，交给原生退到后台。
                     return false;
             }
         });

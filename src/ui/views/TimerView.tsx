@@ -25,7 +25,6 @@ import {
     Layers,
     List,
     Pause,
-    PictureInPicture2,
     Play,
     Settings,
     X,
@@ -366,10 +365,6 @@ export function SideBar({
                 </button>
             </div>
             <hr />
-            <button onClick={() => callbacks.popOut()}>
-                <PictureInPicture2 strokeWidth={2.5} />
-                {resolve(Label.PopOut, lang)}
-            </button>
             <button onClick={() => callbacks.openMainSettings()}>
                 <Settings strokeWidth={2.5} />
                 {resolve(Label.Settings, lang)}
