@@ -62,15 +62,16 @@ cargo tree -i wasm-bindgen --features wasm-web --target wasm32-unknown-unknown -
 
 ## 三、改了哪些地方
 
-改动很小：8 个前端文件，加上一个新增的 Android 工程和一条 CI 流水线。
+改动很小：9 个前端文件，加上一个新增的 Android 工程和一条 CI 流水线。
 
 | 文件 | 改动 | 为什么 |
 | --- | --- | --- |
 | `capacitor.config.ts` | 新增 | `webDir: dist`；`androidScheme: https` 是关键——`file://` 下 wasm 的 `fetch` 和 Wake Lock 都不可用，会直接白屏 |
 | `src/platform/Native.ts` | 新增 | 通过 `window.Capacitor` 全局对象调用原生能力，不 import 任何 Capacitor 包，纯 Web / Tauri 构建零影响 |
 | `src/util/FileUtil.ts` | 导出改走 Filesystem + Share | Android WebView 对 `<a download>` 完全无反应，也不会报错 |
-| `src/ui/LiveSplit.tsx` | 补 Android 返回键 | 优先关侧边栏 → 退回计时页 → 都没有就 `minimizeApp()`，而不是直接杀进程丢掉进行中的计时 |
+| `src/ui/LiveSplit.tsx` | 补 Android 返回键 | 关侧边栏 → 退出编辑器（等同「取消」）→ 退回计时页 → 都没有就 `minimizeApp()`，不会直接杀进程丢掉进行中的计时 |
 | `src/ui/views/MainSettings.tsx` | 移动端不渲染热键设置 | 没有物理键盘，留着只会让人困惑 |
+| `src/ui/views/TimerView.tsx` | 删掉「弹出窗口」按钮 | Android WebView 不支持 PiP 与 `window.open`，点了只会拉起系统浏览器并卡死 |
 | `index.html` | `viewport-fit=cover` | 刘海屏兜底 |
 | `src/css/LiveSplit.module.css` | 安全区 padding + 浮动按钮 inset | 兜底，常规窗口下 `env()` 为 0 |
 | `package.json` | 加 `build:android` / `android:sync` / `android:open` | — |
@@ -108,10 +109,15 @@ Capacitor 环境里没有 `window.__TAURI__`，`createHotkeys()` 里那条全局
 1. `android-actions/setup-android@v3` 默认装 `tools platform-tools`，但 `tools` 包已从 SDK 仓库移除，直接报 `Failed to find package 'tools'` 并退出。已显式指定 `packages: "platform-tools"`。
 2. 封装层两处 eslint 报错：`TextEncoder` 结果上多余的 `ArrayBuffer` 断言、`catch` 里把 `unknown` 直接插值进模板字符串。
 
+**真机反馈（2026-11-30，第一轮）：**
+
+1. 侧边栏的「弹出窗口」在 WebView 里会拉起系统浏览器，App 随后卡死。该入口已删除：`PopOut` 依赖 `documentPictureInPicture` 或 `window.open`，Android WebView 两者都不支持，没有可用的替代实现。
+2. 在分段编辑器、布局编辑器里按返回会直接退到后台。返回键现在先走编辑器的「取消」：丢弃克隆对象、退回上一层（分段编辑器 → 分段列表，布局编辑器 → 计时页），与屏幕上的取消按钮一致。
+3. 其余功能未发现问题。
+
 **仍未验证：**
 
-- 真机运行（本环境没有 Android 设备）
-- 息屏 / 后台被回收时的计时连续性
+- 息屏 / 后台被回收时的计时连续性（真机只做了短时间切换）
 - 文件读写在各厂商 ROM 上的实际路径与权限
 
 **功能上的明确缺口：**
