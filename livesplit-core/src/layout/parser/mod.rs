@@ -628,6 +628,7 @@ where
             "Tenths" => Accuracy::Tenths,
             "Seconds" => Accuracy::Seconds,
             "Hundredths" => Accuracy::Hundredths,
+            "Milliseconds" => Accuracy::Milliseconds,
             _ => return Err(Error::ParseAccuracy),
         });
         Ok(())
@@ -649,6 +650,7 @@ where
         };
         let accuracy = match accuracy {
             "23" => Accuracy::Hundredths,
+            "234" => Accuracy::Milliseconds,
             "2" => Accuracy::Tenths,
             "" => Accuracy::Seconds,
             _ => return Err(Error::ParseAccuracy),
