@@ -115,6 +115,12 @@ Capacitor 环境里没有 `window.__TAURI__`，`createHotkeys()` 里那条全局
 2. 在分段编辑器、布局编辑器里按返回会直接退到后台。返回键现在先走编辑器的「取消」：丢弃克隆对象、退回上一层（分段编辑器 → 分段列表，布局编辑器 → 计时页），与屏幕上的取消按钮一致。
 3. 其余功能未发现问题。
 
+**真机反馈（2026-11-30，第二轮）：**
+
+1. `.lsl` 布局导入失败，提示「The layout could not be loaded」。原因有两层，都跟文件本身无关：
+    - `livesplit-core` 的 `.lsl` 解析器漏了毫秒精度。原版 LiveSplit 把精度写成 `Milliseconds`（`SplitTimesAccuracy` / `DeltasAccuracy`），把计时器格式写成 `TimerFormat=1.234`，解析器的映射表里没有这两个值，直接抛 `Error::ParseAccuracy`，整份布局被判为无效。现已补上到 `Accuracy::Milliseconds` 的映射（`livesplit-core/src/layout/parser/mod.rs`），计时器仍按三位小数显示。
+    - Android 的文件选择器按 MIME 过滤，而 MIME 只能由系统根据扩展名推导。`.ls1l` / `.lsl`（以及 `.lss`）没有系统级映射，Capacitor 交给 Intent 的类型列表为空，结果一个文件都不可选。原生壳里遇到纯扩展名的 `accept` 改为不限类型，文件内容仍由解析器校验（`src/util/FileUtil.ts`）。
+
 **仍未验证：**
 
 - 息屏 / 后台被回收时的计时连续性（真机只做了短时间切换）
@@ -137,6 +143,7 @@ Capacitor 环境里没有 `window.__TAURI__`，`createHotkeys()` 里那条全局
 | 设置里改主题 | 立即生效 |
 | 计时页 → 导出 | 弹出系统分享面板，能存到"下载" |
 | 从文件导入 `.lss` | 弹出系统文件选择器，能读到 splits |
+| 布局 → Import 选 `.lsl` | 布局被替换，计时器按文件里的精度显示 |
 | 计时中按返回键 | 退到后台，计时继续；再回来界面还在 |
 | 在子页面按返回键 | 回到计时页，而不是退出 App |
 | 息屏 1 分钟再点亮 | 计时连续（core 用单调时钟 + `Date.now` 做了休眠补偿） |
