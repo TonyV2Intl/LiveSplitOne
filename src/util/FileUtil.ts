@@ -1,4 +1,4 @@
-import { saveFileNative } from "../platform/Native";
+import { isNativeApp, saveFileNative } from "../platform/Native";
 import { type Option } from "./OptionUtil";
 
 // Workaround for Chrome sometimes garbage collecting the input element while it
@@ -10,11 +10,27 @@ export const FILE_EXT_SPLITS = ".lss";
 export const FILE_EXT_LAYOUTS = ".ls1l,.lsl";
 export const FILE_EXT_IMAGES = "image/*";
 
+/**
+ * Android 的文件选择器严格按 MIME 类型过滤，而 MIME 只能由系统根据扩展名
+ * 推导。`.lss` / `.lsl` / `.ls1l` 没有系统级映射，Capacitor 把它们解析成空
+ * 的类型列表交给 Intent，结果是一个文件都不可选。原生壳里遇到纯扩展名就
+ * 退化为不限类型，真正的校验交给后面的解析器。
+ */
+function resolveAccept(accept: string): string {
+    if (!isNativeApp()) {
+        return accept;
+    }
+    const hasExtension = accept
+        .split(",")
+        .some((token) => token.trim().startsWith("."));
+    return hasExtension ? "*/*" : accept;
+}
+
 function openFile(accept: string): Promise<File | undefined> {
     return new Promise((resolve) => {
         const input = document.createElement("input");
         input.setAttribute("type", "file");
-        input.setAttribute("accept", accept);
+        input.setAttribute("accept", resolveAccept(accept));
         input.onchange = () => {
             const file: Option<File> = input.files?.[0];
             if (file === undefined) {
